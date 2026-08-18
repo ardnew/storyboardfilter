@@ -1,0 +1,2 @@
+//rect[@key="frame"]
+//(document|plugIn)/@*[name()='identifier' or name()='type' or name()='version' or name()='toolsVersion' or name()='targetRuntime' or name()='propertyAccessControl' or name()='useAutolayout' or name()='useSafeAreas' or name()='colorMatched']
