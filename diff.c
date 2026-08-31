@@ -234,54 +234,74 @@ build_path:;
 // then for each matched node restore the corresponding baseline node's value.
 // Nodes present in modified but absent in baseline are removed; nodes present
 // in baseline but absent in modified are left alone (already gone from modified).
-void apply_revert_xpath(xmlDocPtr baseline, xmlDocPtr modified,
-                        const char *xpath_expr) {
+// Returns non-zero when the expression cannot be evaluated or memory allocation
+// fails, allowing the caller to stop without running process-global cleanup.
+int apply_revert_xpath(xmlDocPtr baseline, xmlDocPtr modified,
+                       const char *xpath_expr) {
   xmlXPathContextPtr mctx = xmlXPathNewContext(modified);
   if (!mctx)
-    return;
+    return 1;
 
   xmlXPathObjectPtr mobj =
       xmlXPathEvalExpression((const xmlChar *)xpath_expr, mctx);
   xmlXPathFreeContext(mctx);
   if (!mobj)
-    return;
+    return 1;
 
   xmlNodeSetPtr mnodes = mobj->nodesetval;
   if (!mnodes || mnodes->nodeNr == 0) {
     xmlXPathFreeObject(mobj);
-    return;
+    return 0;
   }
 
-  // Snapshot node pointers before any tree mutations invalidate the nodeset.
+  // Snapshot identity paths, not node pointers. Reverting an attribute calls
+  // normalize_attribute_order, which replaces every attribute node on that
+  // element and would leave later pointers from this nodeset dangling.
   int count = mnodes->nodeNr;
-  xmlNodePtr *snap = (xmlNodePtr *)malloc((size_t)count * sizeof(xmlNodePtr));
-  if (!snap) {
+  xmlChar **paths = (xmlChar **)calloc((size_t)count, sizeof(xmlChar *));
+  if (!paths) {
     xmlXPathFreeObject(mobj);
-    return;
+    return 1;
   }
-  for (int i = 0; i < count; i++)
-    snap[i] = mnodes->nodeTab[i];
+  for (int i = 0; i < count; i++) {
+    paths[i] = build_identity_path(mnodes->nodeTab[i]);
+    if (!paths[i]) {
+      for (int j = 0; j < i; j++)
+        xmlFree(paths[j]);
+      free(paths);
+      xmlXPathFreeObject(mobj);
+      return 1;
+    }
+  }
   xmlXPathFreeObject(mobj);
 
   for (int i = 0; i < count; i++) {
-    xmlNodePtr mnode = snap[i];
-    if (!mnode)
+    // Re-resolve the modified node after every mutation so attribute-list and
+    // subtree replacements cannot leave us with a stale libxml node pointer.
+    xmlXPathContextPtr current_ctx = xmlXPathNewContext(modified);
+    if (!current_ctx)
       continue;
+    xmlXPathObjectPtr current_obj = xmlXPathEvalExpression(paths[i], current_ctx);
+    xmlXPathFreeContext(current_ctx);
+    if (!current_obj || !current_obj->nodesetval ||
+        current_obj->nodesetval->nodeNr == 0) {
+      if (current_obj)
+        xmlXPathFreeObject(current_obj);
+      continue;
+    }
+    xmlNodePtr mnode = current_obj->nodesetval->nodeTab[0];
+    // The XPath object owns the nodeset array, not the document node. Release
+    // it before any operation can unlink or replace mnode so no live XPath
+    // result retains a pointer to freed tree storage.
+    xmlXPathFreeObject(current_obj);
 
     // Find the counterpart in baseline using an identity-based XPath
     // (anchored on @id / @sceneID) rather than a positional path.
-    xmlChar *path = build_identity_path(mnode);
-    if (!path)
-      continue;
-
     xmlXPathContextPtr bctx = xmlXPathNewContext(baseline);
-    if (!bctx) {
-      xmlFree(path);
+    if (!bctx)
       continue;
-    }
-    xmlXPathObjectPtr bobj = xmlXPathEvalExpression(path, bctx);
+    xmlXPathObjectPtr bobj = xmlXPathEvalExpression(paths[i], bctx);
     xmlXPathFreeContext(bctx);
-    xmlFree(path);
 
     if (!bobj || !bobj->nodesetval || bobj->nodesetval->nodeNr == 0) {
       // Node was added in modified (no baseline counterpart): remove it.
@@ -331,7 +351,10 @@ void apply_revert_xpath(xmlDocPtr baseline, xmlDocPtr modified,
     xmlXPathFreeObject(bobj);
   }
 
-  free(snap);
+  for (int i = 0; i < count; i++)
+    xmlFree(paths[i]);
+  free(paths);
+  return 0;
 }
 
 // elem_matches_baseline returns non-zero if mod_child corresponds to
@@ -465,8 +488,14 @@ int storyboard_revert(const char *baseline_file, const char *modified_file,
     return 1;
   }
 
-  for (int i = 0; i < n; i++)
-    apply_revert_xpath(baseline, modified, ignore_xpaths[i]);
+  for (int i = 0; i < n; i++) {
+    if (apply_revert_xpath(baseline, modified, ignore_xpaths[i]) != 0) {
+      fprintf(stderr, "Error: Failed to apply XPath expression: %s\n", ignore_xpaths[i]);
+      xmlFreeDoc(baseline);
+      xmlFreeDoc(modified);
+      return 2;
+    }
+  }
 
   if (reorder) {
     xmlNodePtr broot = xmlDocGetRootElement(baseline);
@@ -479,7 +508,6 @@ int storyboard_revert(const char *baseline_file, const char *modified_file,
 
   xmlFreeDoc(baseline);
   xmlFreeDoc(modified);
-  xmlCleanupParser();
 
   return rc < 0 ? 1 : 0;
 }

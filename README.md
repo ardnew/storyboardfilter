@@ -12,7 +12,7 @@
 
 `storyboardfilter` performs an XML semantics-aware comparison using `libxml2`, rather than a line-oriented text diff. This makes it insensitive to purely structural differences like element or attribute reordering.
 
-For each `--ignore XPATH` expression supplied by the user:
+For each `--revert XPATH` expression supplied by the user:
 
 1. For each node `IGNORED` matching `XPATH` in the **modified** storyboard:
    1. Search the **baseline** storyboard for a matching node `ORIGINAL` using the globally-unique Xcode-generated identity (`@id` / `@sceneID` attributes) — so the correct counterpart node is found even if elements and attributes are reordered.
@@ -21,7 +21,7 @@ For each `--ignore XPATH` expression supplied by the user:
       - **Element node** (e.g. `//rect[@key="frame"]`): the entire `IGNORED` element is replaced recursively from **baseline**.
    3. After reverting an attribute node, all sibling attributes are reordered to match the **baseline** storyboard, discarding any structural differences between equivalent storyboards.
 
-Nodes **not** covered by any `--ignore` expression are written to the output unchanged, representing the intentional design changes.
+Nodes **not** covered by any revert rule are written to the output unchanged, representing the intentional design changes.
 
 > [!NOTE]
 > **Note on element ordering**: by default the tool preserves the element order found in the modified document. If sibling elements appear in a different order than the baseline, that ordering difference is preserved in the output. Use `--reorder` to revert element ordering to match the basline.
@@ -40,18 +40,18 @@ The XPath node type selected determines revert granularity:
 
 ```bash
 # Attribute XPath — only x is reverted; y and width keep their modified values
---ignore '//rect[@key="frame"]/@x'
+--revert '//rect[@key="frame"]/@x'
 # → <rect key="frame" x="0" y="10" width="200" height="30"/>
 
 # Element XPath — the entire element is replaced with the baseline copy
---ignore '//rect[@key="frame"]'
+--revert '//rect[@key="frame"]'
 # → <rect key="frame" x="0" y="0" width="100" height="30"/>
 ```
 
 Use attribute-level XPaths for surgical reverts; element-level XPaths when you want all differences within the element reverted regardless of which attributes changed.
 
 ```
-storyboardfilter [--ignore XPATH] [--ignore-from FILE] [--ignore-no-defaults] [--reorder] INPUT[,URL][@REV][:OUTPUT]
+storyboardfilter [--revert XPATH] [--revert-from FILE] [--no-defaults] [--reorder] INPUT[,URL][@REV][:OUTPUT]
 ```
 
 | Argument  | Description                                                                                                             |
@@ -63,29 +63,29 @@ storyboardfilter [--ignore XPATH] [--ignore-from FILE] [--ignore-no-defaults] [-
 
 | Flag                   | Description                                                                                     |
 | ---------------------- | ----------------------------------------------------------------------------------------------- |
-| `--ignore XPATH`       | XPath expression selecting nodes/attributes to revert; may be repeated                          |
-| `--ignore-from FILE`   | File of XPath expressions, one per line; `#` lines and blank lines are skipped; may be repeated |
-| `--ignore-no-defaults` | Do not ignore the default set of XPath expressions                                              |
-| `--reorder`            | Reorder elements in the output to match baseline document order                                 |
+| `--revert XPATH`    | XPath selecting nodes or attributes to revert; may be repeated                                   |
+| `--revert-from FILE` | File of XPath revert rules, one per line; `#` lines and blank lines are skipped; may be repeated |
+| `--no-defaults`     | Do not use the embedded default revert rules                                                     |
+| `--reorder`         | Reorder elements in the output to match baseline document order                                 |
 
 ## Examples
 
 ```bash
 # Revert frame-rect changes in a local working-copy file against its HEAD
 # baseline, then overwrite it in place after creating a timestamped backup.
-storyboardfilter --ignore '//rect[@key="frame"]' Main.storyboard
+storyboardfilter --revert '//rect[@key="frame"]' Main.storyboard
 
 # Revert toolsVersion and document metadata attributes against SVN revision
 # 1234 and write the cleaned output into a clean/ directory.
 storyboardfilter \
-  --ignore '//@toolsVersion' \
-  --ignore '//@version' \
+  --revert '//@toolsVersion' \
+  --revert '//@version' \
   Main.storyboard@1234:clean/
 
-# Load ignore expressions from a file, read the storyboard from stdin,
+# Load revert rules from a ruleset file, read the storyboard from stdin,
 # compare against the provided SVN URL at default HEAD, and print to stdout.
 cat Main.storyboard | storyboardfilter \
-  --ignore-from ignores.xpath \
+  --revert-from revert-rules.xpath \
   -,https://svn.example.com/project/Main.storyboard:-
 ```
 
