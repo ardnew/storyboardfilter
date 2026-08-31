@@ -15,7 +15,12 @@ import (
 	_ "embed"
 )
 
-const usageHelp = `USAGE:
+//go:embed VERSION
+var version string
+
+const usageHelp = `%[1]s version %[2]s
+
+USAGE:
 
   %[1]s [--revert XPATH] [--revert-from FILE] [--no-defaults] [--reorder] INPUT[,URL][@REV][:OUTPUT]
   %[1]s [--help[=TOPIC]]
@@ -201,7 +206,7 @@ func (*helpTopicFlag) IsBoolFlag() bool {
 func printHelp(w io.Writer, program, topic string) error {
 	switch topic {
 	case "", "usage":
-		fmt.Fprintf(w, usageHelp, program)
+		fmt.Fprintf(w, usageHelp, program, version)
 	case "xpath":
 		fmt.Fprint(w, xpathHelp)
 	case "examples":
@@ -209,7 +214,7 @@ func printHelp(w io.Writer, program, topic string) error {
 	case "defaults":
 		fmt.Fprint(w, strings.TrimSpace(defaultIgnore))
 	case "all":
-		fmt.Fprintf(w, usageHelp, program)
+		fmt.Fprintf(w, usageHelp, program, version)
 		fmt.Fprint(w, "\n"+xpathHelp, "\n"+examplesHelp)
 		fmt.Fprintf(w, "\n"+"DEFAULTS:\n\n  %s\n",
 			strings.ReplaceAll(strings.TrimSpace(defaultIgnore), "\n", "\n  "),
@@ -312,7 +317,7 @@ func main() {
 		revertRules = append(revertRules, s)
 	}
 
-	fs := flag.NewFlagSet(os.Args[0], flag.ContinueOnError)
+	fs := flag.NewFlagSet(filepath.Base(os.Args[0]), flag.ContinueOnError)
 	fs.Var(&help, "help", "show help for an optional topic")
 	fs.Var(&revertXPaths, "revert", "XPath selecting nodes or attributes to revert; may be repeated")
 	fs.Var(&rulesetFiles, "revert-from", "file of XPath revert rules, one per line; may be repeated")
